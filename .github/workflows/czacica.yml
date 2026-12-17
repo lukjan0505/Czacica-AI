@@ -1,0 +1,71 @@
+name: Czacica AI - Lenovo TB520FU
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/czacica.yml'
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Qualcomm AI Hub Apps v0.43.0
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: qualcomm/ai-hub-apps
+          ref: fc773fe6bf8845239b9b2b3ee4c4920f9373eb18
+          persist-credentials: false
+          sparse-checkout: geniex_chat_android
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.13'
+          cache-disabled: true
+      - name: Konfiguracja Czacicy i GenieX 0.13.0
+        working-directory: geniex_chat_android
+        run: |
+          set -euo pipefail
+          sdkmanager "platforms;android-34" "build-tools;35.0.0" "ndk;27.3.13750724"
+          python3 - <<'PY'
+          from pathlib import Path
+          def replace(file, old, new):
+              path = Path(file)
+              source = path.read_text()
+              assert source.count(old) == 1, old
+              path.write_text(source.replace(old, new))
+          replace('build.gradle', 'geniex-android:0.12.0', 'geniex-android:0.13.0')
+          replace('build.gradle', "applicationId 'com.geniex.demo'", "applicationId 'pl.czacica.geniex.lenovo'")
+          replace('src/main/res/values/strings.xml', '>GenieXDemo<', '>Czacica AI<')
+          PY
+      - name: Kompilacja Android ARM64
+        working-directory: geniex_chat_android
+        run: gradle --no-daemon --stacktrace assembleDebug
+      - name: Kontrola APK i podpisu
+        run: |
+          set -euo pipefail
+          mkdir result
+          cp geniex_chat_android/build/outputs/apk/debug/*.apk result/Czacica-AI.apk
+          cd result
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          "$bt/apksigner" verify --verbose --print-certs Czacica-AI.apk
+          "$bt/aapt" dump badging Czacica-AI.apk > manifest.txt
+          grep -F "package: name='pl.czacica.geniex.lenovo'" manifest.txt
+          if grep -q 'application-testOnly' manifest.txt; then exit 1; fi
+          unzip -Z1 Czacica-AI.apk > files.txt
+          grep '^lib/arm64-v8a/' files.txt > libraries.txt
+          if ! grep -i 'v75' files.txt; then
+            echo "::warning::Brak jawnego pliku v75. NPU wymaga weryfikacji."
+          fi
+          sha256sum Czacica-AI.apk | tee SHA256.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Czacica-Lenovo-GenieX-0.13.0
+          path: result/
+          if-no-files-found: error
+          retention-days: 7
+
