@@ -30,6 +30,7 @@ jobs:
         working-directory: geniex_chat_android
         run: |
           set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           sdkmanager "platforms;android-34" "build-tools;35.0.0" "ndk;27.3.13750724"
           python3 - <<'PY'
           from pathlib import Path
