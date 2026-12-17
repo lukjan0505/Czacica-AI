@@ -77,13 +77,38 @@ class LivePanel(private val host: FragmentActivity) : DefaultLifecycleObserver {
     private var oldCpu = android.os.Process.getElapsedCpuTime()
     private var oldTime = SystemClock.elapsedRealtime()
     private var busy = false
-    private var since = ""
-    private var session = false
-    private var buffers = false
-    private var layers = "—"
-    private var failure = false
-    private var pending = 0
-    private var zones: List<Pair<String, File>>? = null
+    private val reader = Readings()
+    private val samples = java.util.ArrayDeque<String>()
+    private var stopped=false
+    private var lastReport=""
+    private var modelName="—"
+    private val reportButton = row(13f,0xff81e7d4.toInt())
+    private var lastSample=0L
+    private var generation=0L
+    private var lastCpu="—"
+    private var memText="—"
+    private fun capture(d:LongArray) {
+        if(samples.size>=120) samples.removeFirst()
+        samples.addLast("t="+d[14]+"us cpu="+lastCpu+"% thermal="+power.currentThermalStatus+
+            " batt="+battery+" RAM="+memText+" HTP_batches="+d[11]+" HTP_us="+d[13]+" "+temps.replace('\n',' '))
+    }
+    private fun report(d:LongArray):String = listOf(
+        "Czacica Diagnostics 2 • GenieX 0.13.0 • "+Build.MODEL+" / "+Build.SOC_MODEL+" / Android "+Build.VERSION.RELEASE,
+        "Model: $modelName  ·  wybór $mode",""+stats.text,Probe.summary(d),
+        "Wartości — oznaczają brak odczytu. Bufory i sesja nie dowodzą wykonania.",
+        "CPU procesu: $lastCpu% (100% = 1 rdzeń)  ·  RAM $memText",
+        "Maksymalne ograniczenia: "+thermal(peak)+"  ·  żądanie stopu termicznego: $stopped",
+        "Prognoza 10 s: $head  ·  bateria $battery",temps,
+        "Próbki do 120 ostatnich odczytów, czasy skumulowane", samples.joinToString("\n")
+    ).joinToString("\n")
+    private fun openReport() {
+        val content=if(start==0L && lastReport.isNotBlank()) lastReport else report(Probe.data())
+        android.app.AlertDialog.Builder(host).setTitle("Raport lokalny").setMessage(content)
+            .setPositiveButton("Kopiuj") { _,_ ->
+                val clip=host.getSystemService(Activity.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clip.setPrimaryClip(android.content.ClipData.newPlainText("Czacica",content))
+            }.setNegativeButton("Zamknij",null).show()
+    }
     init {
         val chat = host.findViewById<View>(R.id.rv_chat)
         val parent = chat.parent as LinearLayout
@@ -91,8 +116,10 @@ class LivePanel(private val host: FragmentActivity) : DefaultLifecycleObserver {
             setMargins(dp(8),dp(4),dp(8),dp(4))
         })
         box.addView(details)
+        reportButton.text="▤   Pokaż raport i próbki"
+        reportButton.setOnClickListener { openReport() }
         details.addView(graph,LinearLayout.LayoutParams(-1,dp(26)))
-        details.addView(scroll,LinearLayout.LayoutParams(-1,dp(84)))
+        details.addView(scroll,LinearLayout.LayoutParams(-1,dp(102)))
         title.setTypeface(Typeface.DEFAULT_BOLD)
         title.setOnClickListener {
             expanded = !expanded
@@ -105,25 +132,28 @@ class LivePanel(private val host: FragmentActivity) : DefaultLifecycleObserver {
     private fun heading() {
         title.text = "CZACICA   /   $state   ·   wybór $mode     " + if(expanded) "▴ Zwiń" else "▾ Rozwiń"
     }
-    fun loading(device: String) {
-        since = java.text.SimpleDateFormat("MM-dd HH:mm:ss.SSS",Locale.US).format(java.util.Date())
+    fun loading(device: String, model: String) {
         mode = device
-        session=false; buffers=false; failure=false; layers="—"
-        state="Ładowanie"; pending=0; start=0L
+        modelName=model
+        samples.clear(); lastReport=""; stopped=false; peak=0
+        state="Ładowanie"; start=0L
         history.clear(); graph.invalidate()
         stats.text="Oczekiwanie na model"
         heading()
     }
     fun status(label: String) {
         state=label
-        pending=2
+
         if(label=="Bez modelu") {
-            mode="—"; since=""; start=0L; session=false; buffers=false; failure=false; layers="—"
+            mode="—"; start=0L
             stats.text="Model odłączony"; history.clear(); graph.invalidate()
         }
         heading()
     }
     fun begin() {
+        generation++
+        samples.clear(); lastReport=""; stopped=false
+        Probe.reset(2)
         start=SystemClock.elapsedRealtime(); first=0L; chunks=0; previous=0; lastTick=start
         peak=power.currentThermalStatus
         history.clear(); graph.invalidate()
@@ -134,53 +164,18 @@ class LivePanel(private val host: FragmentActivity) : DefaultLifecycleObserver {
         if(chunks++==0) first=SystemClock.elapsedRealtime()
     }
     fun finish(summary: String? = null) {
-        if(start==0L && summary==null) return
+        if(start==0L) return
+        Probe.reset(3)
+        peak=maxOf(peak,power.currentThermalStatus)
         stats.text=summary ?: "Przerwano · $chunks fragm."
+        val snapshot=Probe.data()
+        capture(snapshot)
+        lastReport=report(snapshot)
         start=0L
         status(if(summary==null) "Przerwano" else "Wynik SDK")
     }
     private fun fmt(n: Double) = String.format(Locale.getDefault(),"%.1f",n)
     private fun thermal(n: Int) = listOf("bez ograniczeń","lekkie","umiarkowane","silne","krytyczne","awaryjne","wyłączenie").getOrNull(n) ?: "—"
-    private fun sensors(): String {
-        val files = zones ?: (File("/sys/class/thermal").listFiles().orEmpty().filter {
-            it.name.startsWith("thermal_zone")
-        }.mapNotNull { dir ->
-            val name=runCatching { File(dir,"type").readText().trim() }.getOrNull() ?: return@mapNotNull null
-            if(!Regex("cpu|gpu|skin|soc|npu|cdsp|hexagon|htp",RegexOption.IGNORE_CASE).containsMatchIn(name)) return@mapNotNull null
-            name to File(dir,"temp")
-        }).also { zones=it }
-        val values=files.mapNotNull { (name,file) ->
-            val t=runCatching { file.readText().trim().toDouble()/1000 }.getOrNull() ?: return@mapNotNull null
-            if(t in 1.0..140.0) "$name "+fmt(t)+"°C" else null
-        }
-        return if(values.isEmpty()) "Brak dostępnych nazwanych stref SoC/NPU" else values.joinToString("  ·  ")
-    }
-    private fun logs(from: String) {
-        val p=ProcessBuilder("logcat","-d","--pid="+android.os.Process.myPid(),"-T",from,"-v","tag").redirectErrorStream(true).start()
-        val pattern=Regex("""offloaded (\d+/\d+) layers""")
-        var opened=false; var allocated=false; var error=false; var count=""
-        try {
-            p.inputStream.bufferedReader().useLines { lines ->
-                lines.forEach { raw ->
-                    val line=raw.lowercase(Locale.ROOT)
-                    if("mainactivity" in line || "token:" in line || "chat template:" in line) return@forEach
-                    if(!line.contains("ggml") && !line.contains("load_tensors") && !line.contains("llama_model_loader")) return@forEach
-                    if(line.contains("htp0")) {
-                        if("new session" in line) opened=true
-                        if("model buffer size" in line) allocated=true
-                    }
-                    if(("hexagon" in line || "htp" in line) && ("failed" in line || "fallback" in line)) error=true
-                    pattern.find(line)?.let { count=it.groupValues[1] }
-                }
-            }
-        } finally { p.destroy() }
-        main.post {
-            if(from==since) {
-                session=session||opened; buffers=buffers||allocated; failure=failure||error
-                if(count.isNotEmpty()) layers=count
-            }
-        }
-    }
     private val tick = object: Runnable {
         override fun run() {
             if(!visible) return
@@ -189,7 +184,13 @@ class LivePanel(private val host: FragmentActivity) : DefaultLifecycleObserver {
             val use=(cpu-oldCpu)*100/(now-oldTime).coerceAtLeast(1L)
             oldTime=now; oldCpu=cpu
             val level=power.currentThermalStatus
+            lastCpu=use.toString()
             if(start!=0L) {
+                if(level>=PowerManager.THERMAL_STATUS_SEVERE && !stopped) {
+                    stopped=true
+                    host.findViewById<View>(R.id.btn_stop).performClick()
+                    Toast.makeText(host,"Silne ograniczenia termiczne – zatrzymuję generowanie",Toast.LENGTH_LONG).show()
+                }
                 peak=maxOf(peak,level)
                 val rate=(chunks-previous)*1000f/(now-lastTick).coerceAtLeast(1L)
                 lastTick=now; previous=chunks
@@ -210,23 +211,23 @@ class LivePanel(private val host: FragmentActivity) : DefaultLifecycleObserver {
             battery=if(temp==null || temp == -999) "—" else fmt(temp/10.0)+"°C"
             heat.setTextColor(if(level>=3) 0xffffac79.toInt() else 0xffc7dcec.toInt())
             heat.text="Ograniczenia: "+thermal(level)+"  ·  bateria $battery  ·  RAM wolny $ram GiB"
-            val evidence=when {
-                failure -> "błąd lub fallback w logu HTP"
-                buffers -> "bufor modelu HTP0"
-                session -> "wpis sesji HTP0"
-                else -> "brak potwierdzenia HTP"
-            }
-            info.text="Wykres: fragm./s  ·  CPU procesu $use% (100% = 1 rdzeń)\n"+
-                "Log: $evidence  ·  warstwy poza CPU: $layers\n"+
-                "Szczyt sesji: "+thermal(peak)+"  ·  prognoza 10 s: $head (próg 1,00)\n"+temps
-            if(!busy && (expanded || pending>0)) {
+            memText=fmt((mem.totalMem-mem.availMem)/1073741824.0)+" / "+fmt(mem.totalMem/1073741824.0)+" GiB zajęte"
+            val d=Probe.data()
+            info.text=Probe.summary(d).substringBefore("\n")+"\n"+temps.substringBefore("\n")+"\n"+
+                "CPU procesu $use%  ·  RAM $memText\n"+
+                "Wykres: fragm./s  ·  szczyt: "+thermal(peak)+"  ·  prognoza 10 s: $head\n"+
+                Probe.summary(d).substringAfter("\n")+"\n"+temps.substringAfter("\n")
+            if(!busy && (start!=0L || now-lastSample>=4000)) {
+                lastSample=now
                 busy=true
-                val from=if(pending>0) since else ""
-                if(pending>0) pending--
+                val id=generation
                 worker.execute {
-                    val result=runCatching { sensors() }.getOrDefault("Strefy niedostępne")
-                    if(from.isNotEmpty()) runCatching { logs(from) }
-                    main.post { temps=result; busy=false }
+                    val result=runCatching { reader.sample() }.getOrDefault("Strefy niedostępne")
+                    main.post {
+                        temps=result
+                        if(id==generation && start!=0L) capture(Probe.data())
+                        busy=false
+                    }
                 }
             }
             main.postDelayed(this,1000L)

@@ -39,6 +39,12 @@ jobs:
           set -euo pipefail
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           sdkmanager "platforms;android-34" "build-tools;35.0.0" "ndk;27.3.13750724"
+          src=../../czacica/live
+          g++ -DTEST -std=c++17 "$src/probe.cpp" -o /tmp/probe-test
+          /tmp/probe-test
+          ndk="$ANDROID_HOME/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p src/main/jniLibs/arm64-v8a
+          "$ndk/aarch64-linux-android31-clang++" -std=c++17 -O2 -static-libstdc++ -fPIC -shared -Wl,-z,max-page-size=16384 "$src/probe.cpp" -ldl -o src/main/jniLibs/arm64-v8a/libczprobe.so
           python3 - <<'PY'
           from pathlib import Path
           def replace(file, old, new):
@@ -47,14 +53,15 @@ jobs:
               assert source.count(old) == 1, old
               path.write_text(source.replace(old, new))
           replace('build.gradle', 'geniex-android:0.12.0', 'geniex-android:0.13.0')
-          replace('build.gradle', "applicationId 'com.geniex.demo'", "applicationId 'pl.czacica.geniex.lenovo.live'")
-          replace('src/main/res/values/strings.xml', '>GenieXDemo<', '>Czacica Live<')
+          replace('build.gradle', "applicationId 'com.geniex.demo'", "applicationId 'pl.czacica.geniex.lenovo.diag'")
+          replace('src/main/res/values/strings.xml', '>GenieXDemo<', '>Czacica Diagnostics<')
           folder = Path("src/main/java/com/geniex/demo")
           (folder/"LivePanel.kt").write_bytes(Path("../../czacica/live/LivePanel.kt").read_bytes())
+          (folder/"Probe.kt").write_bytes(Path("../../czacica/live/Probe.kt").read_bytes())
           activity = folder/"MainActivity.kt"
           replace(activity, "    private var isGenerating = false", "    private lateinit var live: LivePanel\n    private var isGenerating = false")
           replace(activity, "        initView()\n", "        initView()\n        live = LivePanel(this)\n")
-          replace(activity, "            val resolvedDeviceId = deviceId", "            val resolvedDeviceId = deviceId\n            val choice = when(deviceId) { ComputeUnitValue.NPU.value -> \"NPU\"; ComputeUnitValue.GPU.value -> \"GPU\"; ComputeUnitValue.CPU.value -> \"CPU\"; else -> \"auto\" }\n            runOnUiThread { live.loading(\"$choice · $pluginId\") }")
+          replace(activity, "            val resolvedDeviceId = deviceId", "            Probe.reset(1)\n            val resolvedDeviceId = deviceId\n            val choice = when(deviceId) { ComputeUnitValue.NPU.value -> \"NPU\"; ComputeUnitValue.GPU.value -> \"GPU\"; ComputeUnitValue.CPU.value -> \"CPU\"; else -> \"auto\" }\n            runOnUiThread { live.loading(\"$choice · $pluginId\",selectModelData.displayName.toString()) }")
           replace(activity, "    private fun onLoadModelSuccess(tip: String) {", "    private fun onLoadModelSuccess(tip: String) {\n        runOnUiThread { live.status(\"Gotowy\") }")
           replace(activity, "    private fun onLoadModelFailed(tip: String) {", "    private fun onLoadModelFailed(tip: String) {\n        runOnUiThread { live.status(\"Błąd ładowania\") }")
           replace(activity, "            val handleUnloadResult = fun(result: Int) {", "            val handleUnloadResult = fun(result: Int) {\n                runOnUiThread { live.status(\"Bez modelu\") }")
@@ -62,7 +69,13 @@ jobs:
           replace(activity, "\n                    isGenerating = false", "\n                    runOnUiThread { live.finish() }\n                    isGenerating = false")
           replace(activity, "\n                isGenerating = false", "\n                live.finish()\n                isGenerating = false")
           replace(activity, "                    sb.append(streamResult.text)", "                    live.token()\n                    sb.append(streamResult.text)")
-          replace(activity, "                        String.format(Locale.US, \"%.2f\", streamResult.profile.decodingSpeed)", "                        String.format(Locale.US, \"%.2f\", streamResult.profile.decodingSpeed)\n                    live.finish(\"$decodingSpeed tok/s  ·  $generatedTokens tok.  ·  TTFT $ttft ms  ·  prefill $prefillSpeed tok/s\")")
+          replace(activity, "                        String.format(Locale.US, \"%.2f\", streamResult.profile.decodingSpeed)", "                        String.format(Locale.US, \"%.2f\", streamResult.profile.decodingSpeed)\n                    live.finish(\"$decodingSpeed tok/s  ·  $generatedTokens tok.  ·  TTFT $ttft ms  ·  prefill $prefillSpeed tok/s · prompt $promptTokens · stop ${streamResult.profile.stopReason}\")")
+          replace(activity, "        GenieXSdk.getInstance().init(", "        Probe.prepare()\n        val sdk = GenieXSdk.getInstance()\n        Probe.attach()\n        sdk.init(")
+          replace(activity, "            if (isGenerating) return@setOnClickListener\n            isGenerating = true", "            if (isGenerating) return@setOnClickListener\n            if ((getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).currentThermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE) {\n                Toast.makeText(this, \"Poczekaj na spadek ograniczeń termicznych\",Toast.LENGTH_LONG).show()\n                return@setOnClickListener\n            }\n            isGenerating = true")
+          replace(activity, "                        Log.d(TAG, \"before apply chat template:$vlmChatList\")", "")
+          replace(activity, "                                Log.d(TAG, \"vlm chat template:${result.formattedText}\")", "")
+          replace(activity, "                                Log.d(TAG, \"chat template:${templateOutput.formattedText}\")", "")
+          replace(activity, "                Log.d(TAG, \"Token: ${streamResult.text}\")", "")
           PY
       - name: Kompilacja Android ARM64
         working-directory: upstream/geniex_chat_android
@@ -71,22 +84,34 @@ jobs:
         run: |
           set -euo pipefail
           mkdir result
-          cp upstream/geniex_chat_android/build/outputs/apk/debug/*.apk result/Czacica-Live.apk
+          cp upstream/geniex_chat_android/build/outputs/apk/debug/*.apk result/Czacica-Diagnostics.apk
           cd result
           bt="$ANDROID_HOME/build-tools/35.0.0"
-          "$bt/apksigner" verify --verbose --print-certs Czacica-Live.apk
-          "$bt/aapt" dump badging Czacica-Live.apk > manifest.txt
-          grep -F "package: name='pl.czacica.geniex.lenovo.live'" manifest.txt
+          "$bt/apksigner" verify --verbose --print-certs Czacica-Diagnostics.apk
+          "$bt/aapt" dump badging Czacica-Diagnostics.apk > manifest.txt
+          grep -F "package: name='pl.czacica.geniex.lenovo.diag'" manifest.txt
           if grep -q 'application-testOnly' manifest.txt; then exit 1; fi
-          unzip -Z1 Czacica-Live.apk > files.txt
+          unzip -Z1 Czacica-Diagnostics.apk > files.txt
           grep '^lib/arm64-v8a/' files.txt > libraries.txt
           if ! grep -i 'v75' files.txt; then
             echo "::warning::Brak jawnego pliku v75. NPU wymaga weryfikacji."
           fi
-          sha256sum Czacica-Live.apk | tee SHA256.txt >> "$GITHUB_STEP_SUMMARY"
+          grep -Fx 'lib/arm64-v8a/libczprobe.so' files.txt
+          unzip -p Czacica-Diagnostics.apk lib/arm64-v8a/libgeniex.so > /tmp/bridge.so
+          nm -D /tmp/bridge.so | grep -E ' geniex_set_log(_level)? Czacica-Diagnostics.apk | tee SHA256.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Czacica-Live-GenieX-0.13.0
+          name: Czacica-Diagnostics-GenieX-0.13.0
+          path: result/
+          if-no-files-found: error
+          retention-days: 7
+
+ > api.txt
+          test "$(wc -l < api.txt)" -eq 2
+          sha256sum Czacica-Diagnostics.apk | tee SHA256.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Czacica-Diagnostics-GenieX-0.13.0
           path: result/
           if-no-files-found: error
           retention-days: 7
