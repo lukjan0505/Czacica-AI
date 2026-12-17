@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - '.github/workflows/czacica.yml'
+      - 'live/**'
 permissions:
   contents: read
 jobs:
@@ -11,9 +12,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: czacica
+          persist-credentials: false
+          sparse-checkout: live
       - name: Qualcomm AI Hub Apps v0.43.0
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          path: upstream
           repository: qualcomm/ai-hub-apps
           ref: fc773fe6bf8845239b9b2b3ee4c4920f9373eb18
           persist-credentials: false
@@ -27,7 +34,7 @@ jobs:
           gradle-version: '8.13'
           cache-disabled: true
       - name: Konfiguracja Czacicy i GenieX 0.13.0
-        working-directory: geniex_chat_android
+        working-directory: upstream/geniex_chat_android
         run: |
           set -euo pipefail
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
@@ -40,32 +47,46 @@ jobs:
               assert source.count(old) == 1, old
               path.write_text(source.replace(old, new))
           replace('build.gradle', 'geniex-android:0.12.0', 'geniex-android:0.13.0')
-          replace('build.gradle', "applicationId 'com.geniex.demo'", "applicationId 'pl.czacica.geniex.lenovo'")
-          replace('src/main/res/values/strings.xml', '>GenieXDemo<', '>Czacica AI<')
+          replace('build.gradle', "applicationId 'com.geniex.demo'", "applicationId 'pl.czacica.geniex.lenovo.live'")
+          replace('src/main/res/values/strings.xml', '>GenieXDemo<', '>Czacica Live<')
+          folder = Path("src/main/java/com/geniex/demo")
+          (folder/"LivePanel.kt").write_bytes(Path("../../czacica/live/LivePanel.kt").read_bytes())
+          activity = folder/"MainActivity.kt"
+          replace(activity, "    private var isGenerating = false", "    private lateinit var live: LivePanel\n    private var isGenerating = false")
+          replace(activity, "        initView()\n", "        initView()\n        live = LivePanel(this)\n")
+          replace(activity, "            val resolvedDeviceId = deviceId", "            val resolvedDeviceId = deviceId\n            val choice = when(deviceId) { ComputeUnitValue.NPU.value -> \"NPU\"; ComputeUnitValue.GPU.value -> \"GPU\"; ComputeUnitValue.CPU.value -> \"CPU\"; else -> \"auto\" }\n            runOnUiThread { live.loading(\"$choice · $pluginId\") }")
+          replace(activity, "    private fun onLoadModelSuccess(tip: String) {", "    private fun onLoadModelSuccess(tip: String) {\n        runOnUiThread { live.status(\"Gotowy\") }")
+          replace(activity, "    private fun onLoadModelFailed(tip: String) {", "    private fun onLoadModelFailed(tip: String) {\n        runOnUiThread { live.status(\"Błąd ładowania\") }")
+          replace(activity, "            val handleUnloadResult = fun(result: Int) {", "            val handleUnloadResult = fun(result: Int) {\n                runOnUiThread { live.status(\"Bez modelu\") }")
+          replace(activity, "            isGenerating = true", "            isGenerating = true\n            live.begin()")
+          replace(activity, "\n                    isGenerating = false", "\n                    runOnUiThread { live.finish() }\n                    isGenerating = false")
+          replace(activity, "\n                isGenerating = false", "\n                live.finish()\n                isGenerating = false")
+          replace(activity, "                    sb.append(streamResult.text)", "                    live.token()\n                    sb.append(streamResult.text)")
+          replace(activity, "                        String.format(Locale.US, \"%.2f\", streamResult.profile.decodingSpeed)", "                        String.format(Locale.US, \"%.2f\", streamResult.profile.decodingSpeed)\n                    live.finish(\"$decodingSpeed tok/s  ·  $generatedTokens tok.  ·  TTFT $ttft ms  ·  prefill $prefillSpeed tok/s\")")
           PY
       - name: Kompilacja Android ARM64
-        working-directory: geniex_chat_android
+        working-directory: upstream/geniex_chat_android
         run: gradle --no-daemon --stacktrace assembleDebug
       - name: Kontrola APK i podpisu
         run: |
           set -euo pipefail
           mkdir result
-          cp geniex_chat_android/build/outputs/apk/debug/*.apk result/Czacica-AI.apk
+          cp upstream/geniex_chat_android/build/outputs/apk/debug/*.apk result/Czacica-Live.apk
           cd result
           bt="$ANDROID_HOME/build-tools/35.0.0"
-          "$bt/apksigner" verify --verbose --print-certs Czacica-AI.apk
-          "$bt/aapt" dump badging Czacica-AI.apk > manifest.txt
-          grep -F "package: name='pl.czacica.geniex.lenovo'" manifest.txt
+          "$bt/apksigner" verify --verbose --print-certs Czacica-Live.apk
+          "$bt/aapt" dump badging Czacica-Live.apk > manifest.txt
+          grep -F "package: name='pl.czacica.geniex.lenovo.live'" manifest.txt
           if grep -q 'application-testOnly' manifest.txt; then exit 1; fi
-          unzip -Z1 Czacica-AI.apk > files.txt
+          unzip -Z1 Czacica-Live.apk > files.txt
           grep '^lib/arm64-v8a/' files.txt > libraries.txt
           if ! grep -i 'v75' files.txt; then
             echo "::warning::Brak jawnego pliku v75. NPU wymaga weryfikacji."
           fi
-          sha256sum Czacica-AI.apk | tee SHA256.txt >> "$GITHUB_STEP_SUMMARY"
+          sha256sum Czacica-Live.apk | tee SHA256.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Czacica-Lenovo-GenieX-0.13.0
+          name: Czacica-Live-GenieX-0.13.0
           path: result/
           if-no-files-found: error
           retention-days: 7
