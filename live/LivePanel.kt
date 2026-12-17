@@ -79,10 +79,28 @@ class LivePanel(private val host: FragmentActivity) : DefaultLifecycleObserver {
     private var busy = false
     private val reader = Readings()
     private val samples = java.util.ArrayDeque<String>()
-    private var stopped=false
+
     private var lastReport=""
     private var modelName="—"
-    private val reportButton = row(13f,0xff81e7d4.toInt())
+    private val actions=LinearLayout(host).apply { orientation=LinearLayout.HORIZONTAL }
+    private val powerButton = TextView(host)
+    private val reportButton = TextView(host)
+    private var request=""
+    private fun refreshPower() {
+        val next=PowerModes.selected(host)
+        powerButton.text="Moc NPU  ▾  "+PowerModes.label(next)+if(request.isNotEmpty() && next!=request) " (po Load)" else ""
+    }
+    private fun selectPower() {
+        val names=PowerModes.labels.mapIndexed { i,name -> name+"  ·  "+PowerModes.keys[i] }.toTypedArray()
+        android.app.AlertDialog.Builder(host)
+            .setTitle("Moc NPU przy następnym Load")
+            .setSingleChoiceItems(names,PowerModes.keys.indexOf(PowerModes.selected(host))) { dialog, i ->
+                PowerModes.save(host,i)
+                refreshPower()
+                dialog.dismiss()
+                Toast.makeText(host,if(request.isEmpty()) "Zapisano profil NPU" else "Zastosuj po zakończeniu odpowiedzi przez Unload → Load → NPU",Toast.LENGTH_LONG).show()
+            }.setNegativeButton("Anuluj",null).show()
+    }
     private var lastSample=0L
     private var generation=0L
     private var lastCpu="—"
@@ -93,11 +111,11 @@ class LivePanel(private val host: FragmentActivity) : DefaultLifecycleObserver {
             " batt="+battery+" RAM="+memText+" HTP_batches="+d[11]+" HTP_us="+d[13]+" "+temps.replace('\n',' '))
     }
     private fun report(d:LongArray):String = listOf(
-        "Czacica Diagnostics 2 • GenieX 0.13.0 • "+Build.MODEL+" / "+Build.SOC_MODEL+" / Android "+Build.VERSION.RELEASE,
-        "Model: $modelName  ·  wybór $mode",""+stats.text,Probe.summary(d),
+        "Czacica Power 2.1 • GenieX 0.13.0 • "+Build.MODEL+" / "+Build.SOC_MODEL+" / Android "+Build.VERSION.RELEASE,
+        "Model: $modelName  ·  wybór $mode","Moc NPU przy Load: "+request.ifEmpty { "nie dotyczy" },""+stats.text,Probe.summary(d),
         "Wartości — oznaczają brak odczytu. Bufory i sesja nie dowodzą wykonania.",
         "CPU procesu: $lastCpu% (100% = 1 rdzeń)  ·  RAM $memText",
-        "Maksymalne ograniczenia: "+thermal(peak)+"  ·  żądanie stopu termicznego: $stopped",
+        "Maksymalne ograniczenia: "+thermal(peak),
         "Prognoza 10 s: $head  ·  bateria $battery",temps,
         "Próbki do 120 ostatnich odczytów, czasy skumulowane", samples.joinToString("\n")
     ).joinToString("\n")
@@ -115,8 +133,19 @@ class LivePanel(private val host: FragmentActivity) : DefaultLifecycleObserver {
         parent.addView(box,parent.indexOfChild(chat),LinearLayout.LayoutParams(-1,-2).apply {
             setMargins(dp(8),dp(4),dp(8),dp(4))
         })
+        box.addView(actions)
+        listOf(powerButton,reportButton).forEach { button ->
+            button.setTextColor(0xff81e7d4.toInt())
+            button.textSize=13f
+            button.gravity=android.view.Gravity.CENTER
+            button.minHeight=dp(44)
+            button.background=GradientDrawable().apply { setColor(0xff1b3951.toInt()); cornerRadius=dp(10).toFloat() }
+            actions.addView(button,LinearLayout.LayoutParams(0,-2,if(button===powerButton) 2f else 1f).apply { setMargins(dp(2),dp(2),dp(2),dp(2)) })
+        }
+        powerButton.setOnClickListener { selectPower() }
+        refreshPower()
         box.addView(details)
-        reportButton.text="▤   Pokaż raport i próbki"
+        reportButton.text="Raport i próbki"
         reportButton.setOnClickListener { openReport() }
         details.addView(graph,LinearLayout.LayoutParams(-1,dp(26)))
         details.addView(scroll,LinearLayout.LayoutParams(-1,dp(102)))
@@ -132,10 +161,12 @@ class LivePanel(private val host: FragmentActivity) : DefaultLifecycleObserver {
     private fun heading() {
         title.text = "CZACICA   /   $state   ·   wybór $mode     " + if(expanded) "▴ Zwiń" else "▾ Rozwiń"
     }
-    fun loading(device: String, model: String) {
+    fun loading(device: String, model: String, powerKey:String) {
+        request=powerKey
+        refreshPower()
         mode = device
         modelName=model
-        samples.clear(); lastReport=""; stopped=false; peak=0
+        samples.clear(); lastReport=""; peak=0
         state="Ładowanie"; start=0L
         history.clear(); graph.invalidate()
         stats.text="Oczekiwanie na model"
@@ -145,6 +176,7 @@ class LivePanel(private val host: FragmentActivity) : DefaultLifecycleObserver {
         state=label
 
         if(label=="Bez modelu") {
+            request=""; refreshPower()
             mode="—"; start=0L
             stats.text="Model odłączony"; history.clear(); graph.invalidate()
         }
@@ -152,7 +184,7 @@ class LivePanel(private val host: FragmentActivity) : DefaultLifecycleObserver {
     }
     fun begin() {
         generation++
-        samples.clear(); lastReport=""; stopped=false
+        samples.clear(); lastReport=""
         Probe.reset(2)
         start=SystemClock.elapsedRealtime(); first=0L; chunks=0; previous=0; lastTick=start
         peak=power.currentThermalStatus
@@ -186,11 +218,6 @@ class LivePanel(private val host: FragmentActivity) : DefaultLifecycleObserver {
             val level=power.currentThermalStatus
             lastCpu=use.toString()
             if(start!=0L) {
-                if(level>=PowerManager.THERMAL_STATUS_SEVERE && !stopped) {
-                    stopped=true
-                    host.findViewById<View>(R.id.btn_stop).performClick()
-                    Toast.makeText(host,"Silne ograniczenia termiczne – zatrzymuję generowanie",Toast.LENGTH_LONG).show()
-                }
                 peak=maxOf(peak,level)
                 val rate=(chunks-previous)*1000f/(now-lastTick).coerceAtLeast(1L)
                 lastTick=now; previous=chunks
@@ -213,7 +240,7 @@ class LivePanel(private val host: FragmentActivity) : DefaultLifecycleObserver {
             heat.text="Ograniczenia: "+thermal(level)+"  ·  bateria $battery  ·  RAM wolny $ram GiB"
             memText=fmt((mem.totalMem-mem.availMem)/1073741824.0)+" / "+fmt(mem.totalMem/1073741824.0)+" GiB zajęte"
             val d=Probe.data()
-            info.text=Probe.summary(d).substringBefore("\n")+"\n"+temps.substringBefore("\n")+"\n"+
+            info.text=Probe.summary(d).substringBefore("\n")+"\nMoc przy Load: "+request.ifEmpty { "—" }+"  ·  HTP: "+PowerModes.reported(d)+"\n"+temps.substringBefore("\n")+"\n"+
                 "CPU procesu $use%  ·  RAM $memText\n"+
                 "Wykres: fragm./s  ·  szczyt: "+thermal(peak)+"  ·  prognoza 10 s: $head\n"+
                 Probe.summary(d).substringAfter("\n")+"\n"+temps.substringAfter("\n")

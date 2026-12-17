@@ -13,7 +13,7 @@ static ll micros() {
 }
 static std::mutex guard;
 struct Model {
-    ll htp=0, gpu=0, cpu=0, off=0, total=0, errors=0, fallback=0;
+    ll power=0, htp=0, gpu=0, cpu=0, off=0, total=0, errors=0, fallback=0;
 };
 struct Run {
     ll batches=0, ops=0, us=0, start=0, stop=0, errors=0, fallback=0;
@@ -45,6 +45,11 @@ static void collect(Level level,const char *msg) {
     }
     std::lock_guard<std::mutex> lock(guard);
     unsigned a=0,b=0;
+    char alias[40]={};
+    if(sscanf(s,"ggml-hex: HTP%u power mode: %39s",&a,alias)==2) {
+        static constexpr const char* modes[]={"low_power_saver","power_saver","high_power_saver","low_balanced","balanced","high_performance","sustained_high_performance","burst"};
+        for(int i=0;i<8;i++) if(!strcmp(alias,modes[i])) model.power=i+1;
+    }
     if(sscanf(s,"ggml-hex: Hexagon Arch version v%u",&a)==1) arch=a;
     if(strstr(s,"failed to query HTP version") || strstr(s,"capping at v")) archWarning=1;
     if(strstr(s," new session : session-id ") && strstr(s,"ggml-hex: HTP")) session=1;
@@ -72,6 +77,15 @@ static void collect(Level level,const char *msg) {
 #include <cassert>
 int main() {
     const char* batch="[plugin.cpp:93:ggml_to_geniex_log] ggml-hex: HTP0 profile-op OPBATCH|----|n-ops 12|----|----|----|usec 81 cycles 1023";
+    const char* names[]={"low_power_saver","power_saver","high_power_saver","low_balanced","balanced","high_performance","sustained_high_performance","burst"};
+    for(int i=0;i<8;i++){
+        phase(1); assert(!model.power);
+        char line[160];
+        snprintf(line,sizeof(line),"[plugin.cpp:93:ggml_to_geniex_log] ggml-hex: HTP0 power mode: %s",names[i]);
+        collect(Debug,line); assert(model.power==i+1);
+        phase(2); assert(model.power==i+1);
+    }
+    puts("PASS: 8 HTP power profiles");
     phase(1); collect(Debug,"[x:ggml_to_geniex_log] ggml-hex: Hexagon Arch version v75, DMA64 enabled");
     collect(Debug,"[x:ggml_to_geniex_log] load_tensors: offloaded 33/34 layers to GPU");
     collect(Debug,"[x:ggml_to_geniex_log] load_tensors: HTP0 model buffer size = 123.00 MiB");
@@ -105,9 +119,9 @@ extern "C" JNIEXPORT jlongArray JNICALL Java_com_geniex_demo_Probe_read(JNIEnv* 
     std::lock_guard<std::mutex> lock(guard);
     jlong data[]={arch,session,profile,archWarning,model.htp,model.gpu,model.cpu,model.off,model.total,
         model.errors,model.fallback,run.batches,run.ops,run.us,run.start ? (run.stop ? run.stop : micros())-run.start : 0,
-        run.errors,run.fallback};
-    auto out=env->NewLongArray(17);
-    if(out) env->SetLongArrayRegion(out,0,17,data);
+        run.errors,run.fallback,model.power};
+    auto out=env->NewLongArray(18);
+    if(out) env->SetLongArrayRegion(out,0,18,data);
     return out;
 }
 #endif

@@ -1,13 +1,30 @@
 # Czacica AI dla Lenovo Yoga Tab Plus TB520FU
 
-Testowa kompilacja [GenieX Chat Android](https://github.com/qualcomm/ai-hub-apps/tree/fc773fe6bf8845239b9b2b3ee4c4920f9373eb18/geniex_chat_android) z GenieX 0.13.0. Kod źródłowy i licencja aplikacji pochodzą z repozytorium Qualcomm AI Hub Apps. Wersja Czacica Diagnostics używa pakietu `pl.czacica.geniex.lenovo.diag`. Instaluje się obok AI i Live. Dane modeli w tych aplikacjach są odseparowane. Kompilacje debug z kolejnych uruchomień Actions mogą mieć różne klucze podpisu.
+Testowa kompilacja [GenieX Chat Android](https://github.com/qualcomm/ai-hub-apps/tree/fc773fe6bf8845239b9b2b3ee4c4920f9373eb18/geniex_chat_android) z GenieX 0.13.0. Kod źródłowy i licencja aplikacji pochodzą z repozytorium Qualcomm AI Hub Apps. Wersja Czacica Power 2.1 używa pakietu `pl.czacica.geniex.lenovo.power`. Instaluje się obok AI, Live i Diagnostics. Dane modeli w tych aplikacjach są odseparowane. Kompilacje debug z kolejnych uruchomień Actions mogą mieć różne klucze podpisu.
 
 ## Pierwszy pomiar
 
-1. W [Actions](https://github.com/lukjan0505/Czacica-AI/actions) wybierz udaną kompilację i pobierz archiwum Czacica-Diagnostics-GenieX-0.13.0. Rozpakuj je i zainstaluj Czacica-Diagnostics.apk.
+1. W [Actions](https://github.com/lukjan0505/Czacica-AI/actions) wybierz udaną kompilację i pobierz archiwum Czacica-Power-GenieX-0.13.0. Rozpakuj je i zainstaluj Czacica-Power.apk.
 2. Wybierz gemma-4-E4B-it (GGUF, Google QAT). Pobierz model, jeśli go brakuje. Wybierz Load → NPU → OK.
 3. Po ostygnięciu urządzenia wyślij krótkie pytanie, np. „W trzech zdaniach wyjaśnij działanie ACK w TCP”. Pozostaw aplikację widoczną podczas pomiaru.
-4. Otwórz **Pokaż raport i próbki**. Przycisk **Kopiuj** zapisuje raport w schowku. Raport zawiera model urządzenia, wersję systemu, nazwę modelu AI i pomiary. Pomija treść rozmowy i surowy log. Ostatni wynik pozostaje w pamięci do rozpoczęcia następnego pomiaru, załadowania modelu lub odtworzenia widoku.
+4. Otwórz **Raport i próbki**. Przycisk **Kopiuj** zapisuje raport w schowku. Raport zawiera model urządzenia, wersję systemu, nazwę modelu AI i pomiary. Pomija treść rozmowy i surowy log. Ostatni wynik pozostaje w pamięci do rozpoczęcia następnego pomiaru, załadowania modelu lub odtworzenia widoku.
+
+## Moc NPU
+
+Przycisk **Moc NPU** zapamiętuje wybór lokalnie. Domyślny profil Czacicy to balanced. Dla załadowanego modelu zakończ odpowiedź, wybierz Unload → Load → NPU. Zmiana dotyczy następnego ładowania. Wybór CPU lub GPU nie korzysta z tego profilu.
+
+| Poziom | Identyfikator GenieX |
+|---|---|
+| 1 | low_power_saver |
+| 2 | power_saver |
+| 3 | high_power_saver |
+| 4 | low_balanced |
+| 5 | balanced |
+| 6 | high_performance |
+| 7 | sustained_high_performance |
+| 8 | burst |
+
+„Moc przy Load” oznacza żądanie wysłane do GenieX. „HTP” oznacza ostatni rozpoznany wpis o trybie sesji od ładowania. Profil nie jest pomiarem watów ani gwarancją określonej temperatury. Przy braku wpisu sprawdź liczbę operacji w raporcie.
 
 ## Interpretacja
 
@@ -24,7 +41,7 @@ Testowa kompilacja [GenieX Chat Android](https://github.com/qualcomm/ai-hub-apps
 | CPU, RAM | 100% CPU odpowiada jednemu rdzeniowi. RSS to pamięć rezydentna całego procesu wraz ze stronami współdzielonymi. Pamięć zajęta systemu to całkowita pomniejszona o dostępną. |
 | Wykres | Fragmenty tekstu na sekundę. Wynik końcowy pochodzi z profilu GenieX w tokenach. Profilowanie powoduje dodatkowy narzut. |
 
-Pomiary panelu przebiegają mniej więcej co sekundę w widocznym oknie. Przy silnych ograniczeniach termicznych aplikacja blokuje nową wiadomość i wysyła żądanie Stop podczas generowania. Nie zastępuje to zabezpieczeń systemowych. Zwijanie panelu zachowuje pomiary. Do raportu trafia maksymalnie 120 próbek, odczyty czujników są asynchroniczne.
+Pomiary panelu przebiegają mniej więcej co sekundę w widocznym oknie. Throttling jest raportowany. Czacica nie blokuje wysyłania i nie wywołuje automatycznego Stop. Ręczny Stop i ochrona termiczna systemu pozostają dostępne. Zwijanie panelu zachowuje pomiary. Do raportu trafia maksymalnie 120 próbek, odczyty czujników są asynchroniczne.
 
 ## Źródła i testy
 

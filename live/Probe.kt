@@ -6,6 +6,16 @@ import android.system.Os
 import java.io.File
 import java.util.Locale
 
+object PowerModes {
+    val keys = arrayOf("low_power_saver","power_saver","high_power_saver","low_balanced","balanced","high_performance","sustained_high_performance","burst")
+    val labels = arrayOf("Minimalny pobór", "Oszczędny", "Oszczędny plus", "Lekko zrównoważony", "Zrównoważony", "Wysoka wydajność", "Stała wysoka wydajność", "Maksymalny")
+    private fun prefs(c:android.content.Context) = c.getSharedPreferences("power",0)
+    fun selected(c:android.content.Context):String = prefs(c).getString("npu","balanced")?.takeIf { it in keys } ?: "balanced"
+    fun save(c:android.content.Context, i:Int) = prefs(c).edit().putString("npu",keys[i]).apply()
+    fun label(key:String) = labels.getOrNull(keys.indexOf(key)) ?: "—"
+    fun reported(d:LongArray) = keys.getOrNull(d[17].toInt()-1) ?: "brak odczytu"
+}
+
 object Probe {
     private external fun install(): Int
     private external fun phase(n: Int)
@@ -19,7 +29,7 @@ object Probe {
         code = runCatching { System.loadLibrary("czprobe"); install() }.getOrDefault(-4)
     }
     fun reset(n:Int) { if(code==0) runCatching { phase(n) } }
-    fun data():LongArray = runCatching { if(code==0) read() else LongArray(17) }.getOrDefault(LongArray(17))
+    fun data():LongArray = runCatching { if(code==0) read() else LongArray(18) }.getOrDefault(LongArray(18))
     private fun decimal(x:Double) = String.format(Locale.US,"%.1f",x)
     fun summary(d:LongArray):String {
         val arch=if(d[0]>0 && d[3]==0L) "v"+d[0] else "nieustalona"
@@ -35,11 +45,12 @@ object Probe {
         }
         fun mb(i:Int)=if(d[i]>0) decimal(d[i]/1024.0) else "—"
         return "$result  ·  Hexagon $arch\n"+
+          "Profil sesji HTP w logu: "+PowerModes.reported(d)+"\n"+
           "HTP: "+d[11]+" partii / "+d[12]+" operacji  ·  "+decimal(d[13]/1000.0)+" ms\n"+
           "Σ czasu partii / czas odpowiedzi: $ratio (może przekroczyć 100%)\n"+
           "Sesja HTP w procesie: "+(if(d[1]>0)"tak" else "—")+"  ·  warstwy poza CPU: $layers\n"+
           "Bufory modelu MiB  ·  HTP "+mb(4)+"  GPU "+mb(5)+"  CPU "+mb(6)+"\n"+
-          "Profil żądany: $requested  ·  tryb w logu: "+d[2]+"  ·  kanał SDK: $code\n"+
+          "Profilowanie włączone w konfiguracji: $requested  ·  tryb w logu: "+d[2]+"  ·  kanał SDK: $code\n"+
           "Ostrzeżenia HTP / fallback CPU od ładowania: "+d[9]+" / "+d[10]+
           "  ·  w odpowiedzi: "+d[15]+" / "+d[16]
     }
