@@ -1,21 +1,32 @@
 # Czacica AI dla Lenovo Yoga Tab Plus TB520FU
 
-Testowa kompilacja [GenieX Chat Android](https://github.com/qualcomm/ai-hub-apps/tree/fc773fe6bf8845239b9b2b3ee4c4920f9373eb18/geniex_chat_android) z GenieX 0.13.0. Kod źródłowy i licencja aplikacji pochodzą z repozytorium Qualcomm AI Hub Apps. Pakiet Android to `pl.czacica.geniex.lenovo.live`.
+Testowa kompilacja [GenieX Chat Android](https://github.com/qualcomm/ai-hub-apps/tree/fc773fe6bf8845239b9b2b3ee4c4920f9373eb18/geniex_chat_android) z GenieX 0.13.0. Kod źródłowy i licencja aplikacji pochodzą z repozytorium Qualcomm AI Hub Apps. Wersja Czacica Diagnostics używa pakietu `pl.czacica.geniex.lenovo.diag`. Instaluje się obok AI i Live. Dane modeli w tych aplikacjach są odseparowane. Kompilacje debug z kolejnych uruchomień Actions mogą mieć różne klucze podpisu.
 
-W zakładce Actions wybierz udaną kompilację i pobierz archiwum z sekcji Artifacts. Rozpakuj je na tablecie. Plik Czacica-Live.apk zawiera aplikację, modele pobiera się oddzielnie. Podpis debug może się zmieniać między kompilacjami. Przed ewentualną reinstalacją zabezpiecz lokalne dane.
+## Pierwszy pomiar
 
-Obsługa NPU SM8650 pozostaje eksperymentalna. Sprawdzenie podpisu i bibliotek ARM64 nie potwierdza jeszcze działania na tablecie.
+1. W [Actions](https://github.com/lukjan0505/Czacica-AI/actions) wybierz udaną kompilację i pobierz archiwum Czacica-Diagnostics-GenieX-0.13.0. Rozpakuj je i zainstaluj Czacica-Diagnostics.apk.
+2. Wybierz gemma-4-E4B-it (GGUF, Google QAT). Pobierz model, jeśli go brakuje. Wybierz Load → NPU → OK.
+3. Po ostygnięciu urządzenia wyślij krótkie pytanie, np. „W trzech zdaniach wyjaśnij działanie ACK w TCP”. Pozostaw aplikację widoczną podczas pomiaru.
+4. Otwórz **Pokaż raport i próbki**. Przycisk **Kopiuj** zapisuje raport w schowku. Raport zawiera model urządzenia, wersję systemu, nazwę modelu AI i pomiary. Pomija treść rozmowy i surowy log. Ostatni wynik pozostaje w pamięci do rozpoczęcia następnego pomiaru, załadowania modelu lub odtworzenia widoku.
 
+## Interpretacja
 
-## Czacica Live
+| Pole | Co mierzy |
+|---|---|
+| Wybór | Żądanie przy ładowaniu i identyfikator wtyczki. |
+| Hexagon | Wersja zgłoszona przez backend ggml-hex. Przy błędzie odczytu lub ograniczeniu zakresu wersja pozostaje nieustalona. |
+| Kanał SDK | 0 oznacza poprawną rejestrację funkcji odbierającej log. Kody ujemne wskazują problem z załadowaniem biblioteki, symbolami lub konfiguracją. |
+| Sesja i bufory | Sesja pochodzi z bieżącego procesu. Rozmiary buforów to suma rozpoznanych wpisów od ładowania. Warstwy poza CPU dotyczą wszystkich akceleratorów łącznie. |
+| HTP wykonał operacje | Odebrano rekord OPBATCH z dodatnią liczbą operacji i czasem w okresie od wysłania do zakończenia odpowiedzi. Wynik dotyczy całej odpowiedzi, w tym przetwarzania promptu. |
+| Suma czasu partii / czas odpowiedzi | Pomiar obejmuje czas obsługi partii raportowany przez HTP. Równoległe partie mogą się nakładać. Nie określa procentu zajętych jednostek obliczeniowych. |
+| Fallback | Licznik wybranych jawnych komunikatów o przejściu na CPU. Część operacji może działać na CPU bez ostrzeżenia. Zero sygnałów HTP pozostawia wynik nierozstrzygnięty. |
+| Odczyt systemowy | Tylko jawnie dostępne procenty z devfreq i KGSL oraz nazwane strefy termiczne z sysfs. Kreska oznacza brak pomiaru. CDSP pozostaje pod własną nazwą. |
+| CPU, RAM | 100% CPU odpowiada jednemu rdzeniowi. RSS to pamięć rezydentna całego procesu wraz ze stronami współdzielonymi. Pamięć zajęta systemu to całkowita pomniejszona o dostępną. |
+| Wykres | Fragmenty tekstu na sekundę. Wynik końcowy pochodzi z profilu GenieX w tokenach. Profilowanie powoduje dodatkowy narzut. |
 
-Wersja diagnostyczna instaluje się obok Czacicy AI. Każda ma oddzielne dane. Jeśli model nie jest widoczny jako pobrany, użyj Download w nowej aplikacji. Wybierz gemma-4-E4B-it (GGUF, Google QAT), Load i NPU. Po ostygnięciu urządzenia wyślij krótkie pytanie. Dotknij nagłówka panelu, żeby zwinąć lub rozwinąć szczegóły. Dolną część ze wskazaniami można przewijać.
+Pomiary panelu przebiegają mniej więcej co sekundę w widocznym oknie. Przy silnych ograniczeniach termicznych aplikacja blokuje nową wiadomość i wysyła żądanie Stop podczas generowania. Nie zastępuje to zabezpieczeń systemowych. Zwijanie panelu zachowuje pomiary. Do raportu trafia maksymalnie 120 próbek, odczyty czujników są asynchroniczne.
 
-### Jak czytać pomiary
+## Źródła i testy
 
-- Wykres przedstawia do 60 ostatnich próbek tempa napływania fragmentów odpowiedzi, zwykle co sekundę. Skala dopasowuje się do maksimum. Czas do pierwszego fragmentu obejmuje przygotowanie zapytania. Po zakończeniu pole Wynik SDK podaje tok/s i TTFT raportowane przez GenieX.
-- CPU procesu może przekraczać 100% przy pracy wielowątkowej. RAM to dostępna pamięć systemu. Szczyt sesji oznacza najwyższy zaobserwowany poziom ograniczeń podczas odpowiedzi. Prognoza Androida na 10 sekund może być niedostępna.
-- Panel próbuje odczytać nazwane strefy termiczne z sysfs. Zachowuje nazwy producenta. Brak odczytu może wynikać z uprawnień Androida. Temperatura CDSP nie stanowi pomiaru obciążenia NPU.
-- Wybór oznacza urządzenie żądane przy ładowaniu. Panel lokalnie szuka sygnałów w logach własnego procesu od momentu ładowania. Wpis sesji HTP0, przydział bufora i liczba warstw poza CPU to osobne przesłanki. Żadna nie mierzy udziału operacji wykonanych na NPU. Liczba warstw może obejmować GPU. Brak pasujących logów pozostawia wynik nierozstrzygnięty.
-
-Kod panelu znajduje się w [LivePanel.kt](live/LivePanel.kt). [Workflow](.github/workflows/czacica.yml) dodaje go do aplikacji Qualcomm, podłącza zdarzenia i sprawdza pakiet oraz podpis.
+- [Warstwa pomiarowa](live/probe.cpp) korzysta z [GenieX 0.13.0](https://github.com/qualcomm/GenieX/blob/v0.13.0/sdk/src/ml.cpp) i formatu [profilera Hexagon](https://github.com/ggml-org/llama.cpp/blob/56354d960f6da37d0de1d52f3cc5254b24298423/ggml/src/ggml-hexagon/ggml-hexagon.cpp).
+- [Odczyty Androida](live/Probe.kt) i [panel](live/LivePanel.kt) integruje [workflow](.github/workflows/czacica.yml). Actions sprawdza parser na syntetycznych rekordach, buduje bibliotekę ARM64 i APK, sprawdza podpis, pakiet oraz symbole API. Potwierdzenie wykonania operacji wymaga raportu z urządzenia.
